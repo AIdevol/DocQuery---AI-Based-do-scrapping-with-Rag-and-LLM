@@ -195,6 +195,89 @@ def group_count(
     return results
 
 
+def execute_query(rows: List[Dict[str, Any]], query_spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Executes a structured analytical query specification deterministically."""
+    op = query_spec.get("operation") or query_spec.get("intent", "group_count")
+    dim = query_spec.get("dimension", "")
+    filters = query_spec.get("filters", [])
+    measure = query_spec.get("measure", "count")
+    sort_dir = query_spec.get("sort", "desc")
+    limit = query_spec.get("limit")
+    include_missing = query_spec.get("include_missing", True)
+
+    filtered = apply_filters(rows, filters)
+    total_fil = len(filtered)
+
+    if op == "total_records":
+        return {
+            "primary_metric": total_fil,
+            "total_records_analyzed": total_fil,
+            "data": [{"total_records": total_fil}]
+        }
+    elif op == "unique_count":
+        cnt = unique_count(rows, dim, include_missing=include_missing, filters=filters)
+        return {
+            "primary_metric": cnt,
+            "total_records_analyzed": total_fil,
+            "data": [{dim: "unique_count", "count": cnt}]
+        }
+    elif op in ("group_count", "top_category", "bottom_category"):
+        lim = 1 if op in ("top_category", "bottom_category") else limit
+        sd = "asc" if op == "bottom_category" else sort_dir
+        grp = group_count(rows, dim, include_missing=include_missing, sort_dir=sd, limit=lim, filters=filters)
+        prim = grp[0]["count"] if grp else 0
+        return {
+            "primary_metric": prim,
+            "total_records_analyzed": total_fil,
+            "data": grp
+        }
+    elif op == "aggregate":
+        metric_col = query_spec.get("metricColumn", dim)
+        vals = []
+        for r in filtered:
+            raw = r.get(metric_col)
+            if raw is not None:
+                try:
+                    vals.append(float(str(raw).replace("$", "").replace(",", "").strip()))
+                except (ValueError, TypeError):
+                    pass
+        if measure == "sum":
+            res = sum(vals)
+        elif measure in ("avg", "mean"):
+            res = (sum(vals) / len(vals)) if vals else 0.0
+        elif measure == "min":
+            res = min(vals) if vals else 0.0
+        elif measure == "max":
+            res = max(vals) if vals else 0.0
+        else:
+            res = len(vals)
+        return {
+            "primary_metric": round(res, 2),
+            "total_records_analyzed": total_fil,
+            "data": [{metric_col: measure, "value": round(res, 2)}]
+        }
+    elif op == "conversion_rate":
+        converted = 0
+        for r in filtered:
+            s = str(r.get("Sold", "")).strip().lower()
+            if s in ("yes", "issued"):
+                converted += 1
+        rate = (converted / total_fil * 100.0) if total_fil > 0 else 0.0
+        return {
+            "primary_metric": f"{rate:.2f}%",
+            "total_records_analyzed": total_fil,
+            "data": [{"total_quotes": total_fil, "converted": converted, "conversion_rate": f"{rate:.2f}%"}]
+        }
+    else:
+        grp = group_count(rows, dim, include_missing=include_missing, sort_dir=sort_dir, limit=limit, filters=filters)
+        return {
+            "primary_metric": total_fil,
+            "total_records_analyzed": total_fil,
+            "data": grp
+        }
+
+
+
 # Validation function with 3-point Audit and reconciliation check
 def validate_result(total_rows: int, group_items: List[Dict[str, Any]]) -> Dict[str, Any]:
     calculated_sum = sum(item.get("count", 0) for item in group_items)

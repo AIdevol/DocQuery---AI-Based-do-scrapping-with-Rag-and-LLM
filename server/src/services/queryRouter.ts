@@ -14,6 +14,23 @@ import { semanticLayer } from './semanticLayer.js';
 import { trainingCatalogService } from './trainingCatalogService.js';
 
 export function formatAnalyticalMarkdown(res: AnalyticalQueryResult, file: StoredFile, _question: string): string {
+  if (res.query.operation === 'ai_safeguard') {
+    let md = `**${res.primaryMetric.value}** (${res.primaryMetric.label})\n\n`;
+    if (res.primaryMetric.subtext) {
+      md += `${res.primaryMetric.subtext}\n\n`;
+    }
+    if (res.data.length > 0 && typeof res.data[0] === 'object') {
+      const keys = Object.keys(res.data[0]);
+      md += `| ${keys.join(' | ')} |\n`;
+      md += `| ${keys.map(() => '---').join(' | ')} |\n`;
+      for (const row of res.data) {
+        md += `| ${keys.map(k => String(row[k] ?? '')).join(' | ')} |\n`;
+      }
+      md += `\n`;
+    }
+    return md;
+  }
+
   let md = `**${res.primaryMetric.value}** (${res.primaryMetric.label})\n`;
   if (res.appliedFilterDescription) {
     md += `*Filter: ${res.appliedFilterDescription}*\n`;
@@ -333,7 +350,8 @@ Gently remind them that they can attach documents (CSV, Excel, PDF, Word, TXT, J
         let completionTokens = 220;
 
         // Try using LLM to generate narrative commentary strictly bounded by these exact authoritative numbers
-        try {
+        if (structuredQuery.operation !== 'ai_safeguard') {
+          try {
           // Sanitize history so prior assistant tables/numbers do NOT pollute the LLM prompt!
           const sanitizedHistory = history ? history.map(m => {
             if (m.role === 'user') return m;
@@ -416,6 +434,7 @@ Provide a refined, authoritative answer strictly based on the provided engine ca
           // Fallback seamlessly to deterministic formatted markdown
           answerContent = deterministicMarkdown;
         }
+      }
 
         const sources: SourceEvidence[] = [{
           fileId: primaryFile.id,

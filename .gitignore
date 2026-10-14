@@ -8,8 +8,6 @@ dist/
 client/dist/
 
 # Local Environment Variables & Secrets
-.env
-.env.local
 .env.*.local
 LIVE_URL.txt
 
@@ -24,3 +22,4 @@ server/dist/
 client/.DS_Store
 server/.DS_Store
 Thumbs.db
+config.bat

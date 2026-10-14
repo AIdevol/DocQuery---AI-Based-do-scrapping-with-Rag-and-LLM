@@ -113,7 +113,8 @@ const BENCHMARK: BenchmarkItem[] = [
 ];
 
 async function run() {
-  const file = fileProcessorService.getFileById('file-1790838940911-np8ae');
+  const files = fileProcessorService.getAllFiles();
+  const file = files.find(f => f.name.includes('owssvr')) || files[0];
   if (!file) {
     console.error('File not found!');
     process.exit(1);

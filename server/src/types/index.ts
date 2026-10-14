@@ -69,11 +69,15 @@ export type IntermediateOperation =
   | 'filter_rows'
   | 'cross_tab'
   | 'duplicate_count'
-  | 'close_rate';
+  | 'close_rate'
+  | 'conversion_rate'
+  | 'funnel_analysis'
+  | 'data_quality_audit'
+  | 'ai_safeguard';
 
 export interface StructuredFilter {
   column: string;
-  operator: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'contains' | 'is_null' | 'not_null' | 'date_range' | 'length_eq' | 'length_neq' | 'col_eq' | 'col_neq' | 'date_eq_col';
+  operator: 'eq' | 'neq' | 'gt' | 'gte' | 'lt' | 'lte' | 'in' | 'contains' | 'is_null' | 'not_null' | 'date_range' | 'length_eq' | 'length_neq' | 'col_eq' | 'col_neq' | 'date_eq_col' | 'col_gt_col' | 'date_before_col' | 'invalid_format';
   value?: any;
 }
 
@@ -88,6 +92,11 @@ export interface StructuredQuery {
   sort?: 'desc' | 'asc' | { field: string; direction: 'desc' | 'asc' };
   limit?: number;
   compareValues?: [string, string];
+  subtype?: string;
+  threshold?: number;
+  compareYears?: [string, string];
+  mode?: 'best' | 'worst' | 'both' | 'overall';
+  explanation?: string;
 }
 
 export interface SemanticAuditReport {

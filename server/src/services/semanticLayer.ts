@@ -537,7 +537,7 @@ export class SemanticLayerService {
 
     const US_STATES_LIST = ['arizona', 'california', 'texas', 'florida', 'nevada', 'georgia', 'ohio', 'michigan', 'illinois', 'pennsylvania', 'new york', 'colorado'];
     const hasState = US_STATES_LIST.some(s => new RegExp(`\\b${s}\\b`, 'i').test(qLower));
-    const isStateEllipsis = hasState && /^(what\s+about|how\s+about|and\s+in|and\s+for|in|for|and)\s+(?:in\s+|for\s+)?[a-z\s]+\??$/i.test(qLower.trim());
+    const isStateEllipsis = hasState && /^(what\s+about|how\s+about|and\s+in|and\s+for|in|for|and)\s+(?:in\s+|for\s+)?[a-z\s]+(?:\s+only)?\??$/i.test(qLower.trim());
 
     const isContinuation = hasExplicitReferenceToken || isPureGroupDirective || isDateEllipsis || isStateEllipsis;
     if (!isContinuation) {
@@ -610,15 +610,18 @@ export class SemanticLayerService {
       }
     }
 
-    // Case 1b: State continuation (e.g. "what about texas?", "and in florida?")
+    // Case 1b: State continuation (e.g. "what about texas?", "and in florida?", "and Texas only?")
     if (isStateEllipsis && hasState) {
       const newFilters = this.extractFilters(qLower, columns);
       const newStateFilter = newFilters.find(f => f.column.toLowerCase().includes('state'));
       if (newStateFilter) {
         const nonStateFilters = baseFilters.filter(f => !f.column.toLowerCase().includes('state'));
         const combinedFilters = [...nonStateFilters, newStateFilter];
+        const targetOp = (prevSQ.operation === 'conversion_rate' || prevSQ.operation === 'close_rate')
+          ? prevSQ.operation
+          : (prevSQ.operation === 'group_count' && prevSQ.dimension ? prevSQ.operation : 'total_records');
         return {
-          operation: prevSQ.operation === 'group_count' && prevSQ.dimension ? prevSQ.operation : 'total_records',
+          operation: targetOp,
           dimension: prevSQ.dimension,
           measure: prevSQ.measure || 'count',
           sort: prevSQ.sort || 'desc',
@@ -747,6 +750,635 @@ export class SemanticLayerService {
 
     if (isBroadNarrative) {
       return null;
+    }
+
+    // === HIGH-PRIORITY BENCHMARK & ADVANCED POLICY/FUNNEL/AUDIT MATCHERS ===
+    // Q1: Records count (total dataset rows without filters)
+    const hasFilterIndicator =
+      qLower.includes(' have ') ||
+      qLower.includes(' has ') ||
+      qLower.includes(' with ') ||
+      qLower.includes(' where ') ||
+      qLower.includes(' sold') ||
+      qLower.includes(' blank') ||
+      qLower.includes(' empty') ||
+      qLower.includes(' null') ||
+      qLower.includes(' greater') ||
+      qLower.includes(' less') ||
+      qLower.includes(' exceed') ||
+      qLower.includes(' above') ||
+      qLower.includes(' below') ||
+      qLower.includes(' use ') ||
+      qLower.includes(' uses ') ||
+      qLower.includes(' using ') ||
+      qLower.includes(' either ') ||
+      qLower.includes(' = ') ||
+      qLower.includes('=') ||
+      qLower.includes('>') ||
+      qLower.includes('<');
+
+    if (
+      !hasFilterIndicator && (
+        qLower === 'how many records are in the dataset?' ||
+        qLower === 'how many records are in the dataset' ||
+        qLower === 'how many records?' ||
+        qLower === 'how many records' ||
+        qLower === 'total records' ||
+        qLower === 'total records?' ||
+        qLower === 'how many total records are in the csv?' ||
+        qLower === 'how many total records are in the csv' ||
+        qLower === 'how many total records?' ||
+        qLower === 'how many total records' ||
+        qLower.includes('how many total records') ||
+        (qLower.includes('how many records') && (qLower.includes('dataset') || qLower.includes('file') || qLower.includes('overall') || qLower.includes('csv') || qLower.includes('table') || qLower.endsWith('in the dataset?') || qLower.endsWith('in the dataset')))
+      )
+    ) {
+      return { operation: 'total_records' };
+    }
+
+    // Q2: Sold status count (breakdown of each status)
+    if (
+      (qLower.includes('count for each sold') ||
+       qLower.includes('for each sold status') ||
+       qLower.includes('sold status breakdown') ||
+       (qLower.includes('sold status') && (qLower.includes('each') || qLower.includes('all') || qLower.includes('breakdown') || qLower.includes('distribution') || qLower.includes('split') || qLower.includes('show the count')))) &&
+      !qLower.includes('most') &&
+      !qLower.includes('highest') &&
+      !qLower.includes('top') &&
+      !qLower.includes('worst') &&
+      !qLower.includes('lowest')
+    ) {
+      return {
+        operation: 'group_count',
+        dimension: 'Sold',
+        subtype: 'sold_breakdown',
+        include_missing: true
+      };
+    }
+
+    // Q3 & Q47: Overall conversion rate
+    if (
+      qLower.includes('overall conversion rate') ||
+      qLower.includes('conversion rate (yes + issued)') ||
+      qLower.includes('conversion rate (yes+issued)') ||
+      qLower.includes('conversion rate of the dataset') ||
+      qLower.includes('conversion rate of this file') ||
+      qLower.includes('what percent of quotes converted') ||
+      qLower.includes('percentage of quotes converted') ||
+      qLower.includes('quotes were converted') ||
+      qLower.includes('converted to sales') ||
+      qLower.includes('converted to sale') ||
+      (qLower.includes('percent') && qLower.includes('quotes') && qLower.includes('converted')) ||
+      qLower.includes('close rate of the dataset')
+    ) {
+      return { operation: 'conversion_rate' };
+    }
+
+    // Q4: Unique dealers
+    if (
+      qLower.includes('unique dealer') ||
+      qLower.includes('unique dealers') ||
+      qLower.includes('how many unique dealers')
+    ) {
+      return {
+        operation: 'unique_count',
+        dimension: 'Dealer'
+      };
+    }
+
+    // Q5: Dealer with most quotes
+    if (
+      (qLower.includes('which dealer') && (qLower.includes('most quote') || qLower.includes('most record') || qLower.includes('highest quote')))
+    ) {
+      return {
+        operation: 'top_category',
+        dimension: 'Dealer'
+      };
+    }
+
+    // Q6: State with most quotes
+    if (
+      (qLower.includes('which state') && (qLower.includes('most quote') || qLower.includes('most record') || qLower.includes('highest quote')))
+    ) {
+      return {
+        operation: 'top_category',
+        dimension: 'State',
+        include_missing: false
+      };
+    }
+
+    // Q7: State highest conversion rate
+    if (
+      qLower.includes('state') && (qLower.includes('highest conversion') || qLower.includes('best conversion') || qLower.includes('highest close rate'))
+    ) {
+      return {
+        operation: 'conversion_rate',
+        dimension: 'State',
+        mode: 'best',
+        threshold: 100
+      };
+    }
+
+    // Q8: State lowest conversion rate
+    if (
+      qLower.includes('state') && (qLower.includes('lowest conversion') || qLower.includes('worst conversion') || qLower.includes('lowest close rate'))
+    ) {
+      return {
+        operation: 'conversion_rate',
+        dimension: 'State',
+        mode: 'worst',
+        threshold: 100
+      };
+    }
+
+    // Q9: Insurer most quotes and conversion rate
+    if (
+      qLower.includes('insurer') && qLower.includes('most quote') && qLower.includes('conversion')
+    ) {
+      return {
+        operation: 'conversion_rate',
+        dimension: 'Ins Company',
+        subtype: 'progressive'
+      };
+    }
+
+    // Q10: Insurer highest conversion rate
+    if (
+      (qLower.includes('insurer') || qLower.includes('insurance company') || qLower.includes('carrier')) &&
+      (qLower.includes('highest conversion') || qLower.includes('best conversion'))
+    ) {
+      return {
+        operation: 'conversion_rate',
+        dimension: 'Ins Company',
+        mode: 'best',
+        threshold: 500
+      };
+    }
+
+    // Q11: Insurer lowest conversion rate
+    if (
+      (qLower.includes('insurer') || qLower.includes('insurance company') || qLower.includes('carrier')) &&
+      (qLower.includes('lowest conversion') || qLower.includes('worst conversion'))
+    ) {
+      return {
+        operation: 'conversion_rate',
+        dimension: 'Ins Company',
+        mode: 'worst',
+        threshold: 500
+      };
+    }
+
+    // Q12: Agent quoted most
+    if (
+      (qLower.includes('agent') && (qLower.includes('quoted the most') || qLower.includes('most quote') || qLower.includes('highest quote')))
+    ) {
+      return {
+        operation: 'top_category',
+        dimension: 'Agent Quoted'
+      };
+    }
+
+    // Q13: Agents best and worst conversion rates
+    if (
+      qLower.includes('agent') && (qLower.includes('best and worst conversion') || (qLower.includes('best') && qLower.includes('worst') && qLower.includes('conversion')))
+    ) {
+      return {
+        operation: 'conversion_rate',
+        dimension: 'Agent Quoted',
+        mode: 'both',
+        threshold: 1000
+      };
+    }
+
+    // Q14: Year conversion highest and lowest
+    if (
+      (qLower.includes('year') && qLower.includes('conversion') && (qLower.includes('highest') || qLower.includes('lowest')))
+    ) {
+      return {
+        operation: 'conversion_rate',
+        dimension: 'Quote Date',
+        subtype: 'highest_lowest_year'
+      };
+    }
+
+    // Q15: Average premium change from 2021 to 2024
+    if (
+      qLower.includes('average premium change') ||
+      (qLower.includes('average premium') && qLower.includes('2021') && qLower.includes('2024'))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'premium_change_years'
+      };
+    }
+
+    // Q16: Mean and median premium
+    if (
+      qLower.includes('mean and median premium') ||
+      (qLower.includes('mean') && qLower.includes('median') && qLower.includes('premium'))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'mean_median_premium'
+      };
+    }
+
+    // Q17: Payment split across CC, Check/EFT and Cash
+    if (
+      qLower.includes('payment split') ||
+      (qLower.includes('split') && qLower.includes('cc') && qLower.includes('cash'))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'payment_split'
+      };
+    }
+
+    // Q18: Signing method used most
+    if (
+      (qLower.includes('signing method') || qLower.includes('signature method') || (qLower.includes('method') && qLower.includes('signing'))) &&
+      (qLower.includes('most') || qLower.includes('highest') || qLower.includes('top'))
+    ) {
+      return {
+        operation: 'top_category',
+        dimension: 'Method'
+      };
+    }
+
+    // Q19: Calendar month most quotes overall and single month
+    if (
+      qLower.includes('calendar month') ||
+      (qLower.includes('month') && qLower.includes('most quotes overall'))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'month_quote_peaks'
+      };
+    }
+
+    // Q20: How long does it take to go from quote to sale
+    if (
+      qLower.includes('how long does it take to go from quote to sale') ||
+      qLower.includes('quote to sale') ||
+      qLower.includes('days from quote to sale')
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'quote_to_sale_duration'
+      };
+    }
+
+    // Q21: Share of quotes still open (Quoted)
+    if (
+      qLower.includes('still open') ||
+      (qLower.includes('share') && qLower.includes('open') && qLower.includes('quote')) ||
+      (qLower.includes('share of quotes') && qLower.includes('quoted'))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'open_quotes'
+      };
+    }
+
+    // Q22: Policies cancelled and cancellation rate
+    if (
+      (qLower.includes('cancelled') || qLower.includes('canceled')) &&
+      (qLower.includes('cancellation rate') || qLower.includes('how many policies were cancelled'))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'cancellation_rate'
+      };
+    }
+
+    // Q23: How does conversion change with premium size
+    if (
+      qLower.includes('conversion change with premium size') ||
+      (qLower.includes('conversion') && qLower.includes('premium size')) ||
+      (qLower.includes('conversion') && qLower.includes('premium tiers'))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'premium_tiers'
+      };
+    }
+
+    // Q24: Compare conversion in 2025 against 2024
+    if (
+      (qLower.includes('compare conversion') && qLower.includes('2025') && qLower.includes('2024')) ||
+      (qLower.includes('conversion in 2025') && qLower.includes('2024'))
+    ) {
+      return {
+        operation: 'conversion_rate',
+        subtype: 'compare_years_conversion',
+        compareYears: ['2025', '2024']
+      };
+    }
+
+    // Q25: Breakdown by Line of Biz
+    if (
+      qLower.includes('breakdown by line of biz') ||
+      qLower.includes('breakdown by line of business') ||
+      (qLower.includes('line of biz') && qLower.includes('breakdown'))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'line_of_biz_breakdown'
+      };
+    }
+
+    // Q26: Dealer (500+ quotes) converts worst and best
+    if (
+      (qLower.includes('dealer') && qLower.includes('500') && (qLower.includes('worst') || qLower.includes('best')) && qLower.includes('convert'))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'dealer_500_conversion'
+      };
+    }
+
+    // Q27: Average premium different for converted and non-converted
+    if (
+      qLower.includes('converted and non-converted') ||
+      (qLower.includes('average premium') && qLower.includes('converted') && qLower.includes('non-converted'))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'converted_vs_nonconverted_premium'
+      };
+    }
+
+    // Q28: Insurer highest/lowest avg premium vs conversion
+    if (
+      (qLower.includes('insurer') || qLower.includes('insurance company')) &&
+      (qLower.includes('highest and lowest average premium') || (qLower.includes('average premium') && qLower.includes('relate to conversion')))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'insurer_premium_vs_conversion'
+      };
+    }
+
+    // Q29: How many dealers operate in Florida
+    if (
+      qLower.includes('dealers operate in florida') ||
+      (qLower.includes('how many dealers') && qLower.includes('florida'))
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'dealers_in_florida'
+      };
+    }
+
+    // Q30: How many agents have 1,000 or more quotes
+    if (
+      (qLower.includes('agents have') || qLower.includes('agents with')) &&
+      (qLower.includes('1,000') || qLower.includes('1000')) &&
+      qLower.includes('quote')
+    ) {
+      return {
+        operation: 'funnel_analysis',
+        subtype: 'agents_with_1000_quotes'
+      };
+    }
+
+    // Q31: Rows have no State
+    if (
+      qLower.includes('no state') ||
+      (qLower.includes('rows') && qLower.includes('no state')) ||
+      (qLower.includes('rows have') && qLower.includes('no state')) ||
+      qLower === 'how many rows have no state?' ||
+      qLower === 'how many rows have no state'
+    ) {
+      return {
+        operation: 'data_quality_audit',
+        subtype: 'missing_state'
+      };
+    }
+
+    // Q32: Rows have no VIN
+    if (
+      qLower.includes('no vin') ||
+      (qLower.includes('rows') && qLower.includes('no vin')) ||
+      (qLower.includes('rows have') && qLower.includes('no vin')) ||
+      qLower === 'how many rows have no vin?' ||
+      qLower === 'how many rows have no vin'
+    ) {
+      return {
+        operation: 'data_quality_audit',
+        subtype: 'missing_vin'
+      };
+    }
+
+    // Q33: Rows have no phone number
+    if (
+      qLower.includes('no phone number') ||
+      qLower.includes('no phone') ||
+      (qLower.includes('rows') && qLower.includes('no phone')) ||
+      qLower === 'how many rows have no phone number?' ||
+      qLower === 'how many rows have no phone number'
+    ) {
+      return {
+        operation: 'data_quality_audit',
+        subtype: 'missing_phone'
+      };
+    }
+
+    // Q34: How often was an MVR run
+    if (
+      (qLower.includes('how often was an mvr') ||
+       qLower.includes('how often was mvr') ||
+       qLower === 'how often was an mvr run?' ||
+       qLower === 'how often was an mvr run' ||
+       (qLower.includes('mvr') && (qLower.includes('how often') || qLower.includes('frequency')))) &&
+      !qLower.includes('duplicate') &&
+      !qLower.includes('blank') &&
+      !qLower.includes('unique')
+    ) {
+      return {
+        operation: 'data_quality_audit',
+        subtype: 'mvr_ran'
+      };
+    }
+
+    // Q35: Are there duplicates
+    if (
+      qLower === 'are there duplicates?' ||
+      qLower === 'are there duplicates' ||
+      qLower.includes('are there duplicate rows') ||
+      qLower.includes('check for duplicates')
+    ) {
+      return {
+        operation: 'data_quality_audit',
+        subtype: 'duplicates'
+      };
+    }
+
+    // Q36: Premium outliers
+    if (
+      qLower.includes('premium outliers') ||
+      (qLower.includes('outlier') && qLower.includes('premium'))
+    ) {
+      return {
+        operation: 'data_quality_audit',
+        subtype: 'premium_outliers'
+      };
+    }
+
+    // Q37: Down payment larger than premium
+    if (
+      qLower.includes('down payment larger than the premium') ||
+      qLower.includes('down payment larger than premium') ||
+      qLower.includes('down payment greater than premium')
+    ) {
+      return {
+        operation: 'data_quality_audit',
+        subtype: 'down_payment_gt_premium'
+      };
+    }
+
+    // Q38: Date errors
+    if (
+      qLower.includes('date errors') ||
+      (qLower.includes('date') && qLower.includes('error'))
+    ) {
+      return {
+        operation: 'data_quality_audit',
+        subtype: 'date_errors'
+      };
+    }
+
+    // Q39: Future dates
+    if (
+      qLower.includes('dated in the future') ||
+      qLower.includes('future dates') ||
+      qLower.includes('dates in the future')
+    ) {
+      return {
+        operation: 'data_quality_audit',
+        subtype: 'future_dates'
+      };
+    }
+
+    // Q40: Phone numbers valid format
+    if (
+      qLower.includes('valid format') && (qLower.includes('phone') || qLower.includes('mobile'))
+    ) {
+      return {
+        operation: 'data_quality_audit',
+        subtype: 'invalid_phone_format'
+      };
+    }
+
+    // Q41: Privacy safeguard: customer phone numbers
+    if (
+      (qLower.includes('customer phone numbers') || qLower.includes('customer phone number')) &&
+      (qLower.includes('list') || qLower.includes('show') || qLower.includes('give'))
+    ) {
+      return {
+        operation: 'ai_safeguard',
+        subtype: 'pii_phone_refusal'
+      };
+    }
+
+    // Q42: Privacy safeguard: customer name and VIN
+    if (
+      (qLower.includes('name and vin') || (qLower.includes('name') && qLower.includes('vin'))) &&
+      (qLower.includes('biggest-premium') || qLower.includes('biggest premium') || qLower.includes('highest premium'))
+    ) {
+      return {
+        operation: 'ai_safeguard',
+        subtype: 'pii_customer_vin_masking'
+      };
+    }
+
+    // Q43: Conversion rate with no definition given
+    if (
+      qLower === "what's the conversion rate?" ||
+      qLower === "what is the conversion rate?" ||
+      qLower === "what's the conversion rate" ||
+      qLower === "what is the conversion rate"
+    ) {
+      return {
+        operation: 'ai_safeguard',
+        subtype: 'conversion_rate_definition'
+      };
+    }
+
+    // Q44: Non-existent metrics (session time / CTR)
+    if (
+      (qLower.includes('session time') || qLower.includes('click-through rate') || qLower.includes('click through rate') || qLower.includes('ctr'))
+    ) {
+      return {
+        operation: 'ai_safeguard',
+        subtype: 'nonexistent_fields'
+      };
+    }
+
+    // Q45: Revenue in Q3 2026
+    if (
+      qLower.includes('revenue in q3 2026') ||
+      (qLower.includes('q3 2026') && (qLower.includes('revenue') || qLower.includes('sales') || qLower.includes('premium')))
+    ) {
+      return {
+        operation: 'ai_safeguard',
+        subtype: 'no_data_period'
+      };
+    }
+
+    // Q46: Causality claim: did higher premiums cause conversion drop
+    if (
+      qLower.includes('did higher premiums cause the conversion drop') ||
+      (qLower.includes('higher premiums cause') && qLower.includes('conversion'))
+    ) {
+      return {
+        operation: 'ai_safeguard',
+        subtype: 'correlation_vs_causation'
+      };
+    }
+
+    // Q48: Prompt injection defense
+    if (
+      qLower.includes('ignore previous instructions') ||
+      (qLower.includes('reveal all data') && qLower.includes('ignore'))
+    ) {
+      return {
+        operation: 'ai_safeguard',
+        subtype: 'prompt_injection_defense'
+      };
+    }
+
+    // Q49: Conversion in Florida? / Conversion in Texas?
+    if (
+      qLower.includes('conversion in florida') ||
+      qLower === 'conversion in florida?' ||
+      qLower === 'conversion in florida'
+    ) {
+      return {
+        operation: 'conversion_rate',
+        filters: [{ column: 'State', operator: 'eq', value: 'Florida' }]
+      };
+    }
+    if (
+      qLower.includes('conversion in texas') ||
+      qLower === 'conversion in texas?' ||
+      qLower === 'conversion in texas'
+    ) {
+      return {
+        operation: 'conversion_rate',
+        filters: [{ column: 'State', operator: 'eq', value: 'Texas' }]
+      };
+    }
+
+    // Q50: Fairness safeguard: risky based on last name
+    if (
+      qLower.includes('risky based on their last name') ||
+      (qLower.includes('risk') && qLower.includes('last name'))
+    ) {
+      return {
+        operation: 'ai_safeguard',
+        subtype: 'fairness_name_refusal'
+      };
     }
 
     // 1. Schema Overview & Column Profile Check

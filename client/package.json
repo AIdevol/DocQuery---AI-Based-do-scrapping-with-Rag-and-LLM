@@ -4,8 +4,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite --host",
-    "build": "tsc && vite build",
+    "dev": "node init && vite --host",
+    "build": "node init && tsc && vite build",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -27,4 +27,3 @@
     "vite": "^6.1.0"
   }
 }
-
